@@ -1,0 +1,1134 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <title>AR Planogram Placement</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <link type="text/css" rel="stylesheet" href="main.css">
+    <style>
+        /* Мощный наэкранный логгер */
+        /* Переносим лог наверх, чтобы освободить весь низ экрана для системной кнопки AR */
+        #log-container {
+            position: absolute;
+            top: 60px; /* Смещаем чуть ниже info-блока */
+            left: 10px;
+            right: 10px;
+            height: 160px;
+            background: rgba(0, 0, 0, 0.9);
+            color: #00ff00;
+            font-family: monospace;
+            font-size: 11px;
+            padding: 10px;
+            overflow-y: auto;
+            border-radius: 8px;
+            z-index: 12000; 
+            pointer-events: auto;
+            border: 2px solid #00ff00; 
+        }
+        
+        /**
+        #log-container {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            right: 10px;
+            height: 180px;
+            background: rgba(0, 0, 0, 0.9);
+            color: #00ff00;
+            font-family: monospace;
+            font-size: 11px;
+            padding: 10px;
+            overflow-y: auto;
+            border-radius: 8px;
+            z-index: 12000; 
+            pointer-events: auto;
+            border: 2px solid #00ff00; 
+        }
+        */
+        #info {
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            border-radius: 4px;
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            z-index: 9998;
+        }
+        /* Контейнер для стабильного HTML5 сканера */
+        #qr-scanner-container {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #111;
+            z-index: 10005;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        #reader {
+            width: 85%;
+            max-width: 500px;
+            background: #222;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .scan-overlay-text {
+            color: #fff;
+            font-family: sans-serif;
+            padding: 15px;
+            text-align: center;
+        }
+    </style>
+    <!-- Подключаем самую стабильную автономную JS-библиотеку для QR-кодов прямо через CDN (сохраните этот файл к себе как html5-qrcode.min.js для оффлайна) -->
+    <!-- https://cdnjs.com/libraries/html5-qrcode -->
+    <!-- https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js -->
+    <script src="./mk/html5_qrcode/html5-qrcode.min.js"></script>
+</head>
+<body>
+    
+    <div id="log-container">📱 Инициализация стабильного логгера...<br></div>
+    
+    <div id="qr-scanner-container">
+        <!-- Сюда библиотека сама встроит видеопоток и рамку сканирования -->
+        <div id="reader"></div>
+        <div id="zoom-control-panel" style="
+            display: none; 
+            position: fixed; 
+            right: 12px; 
+            top: 55%; 
+            transform: translateY(-50%); 
+            z-index: 12005; 
+            flex-direction: column; 
+            align-items: center; 
+            gap: 12px; 
+            background: rgba(20, 20, 20, 0.85); 
+            padding: 12px 8px; 
+            border-radius: 12px; 
+            border: 1px solid #444;
+        ">
+            <!-- Текущее значение зума сверху -->
+            <span id="zoom-value-label" style="color: #00ff00; font-family: monospace; font-size: 13px; font-weight: bold;">2.0x</span>
+            
+            <!-- Контейнер для вертикального слайдера -->
+            <div style="height: 170px; width: 32px; display: flex; align-items: center; justify-content: center;">
+                <input type="range" id="zoom-slider" min="1" max="5" step="0.1" value="2.0" style="
+                    width: 170px; 
+                    height: 32px; 
+                    transform: rotate(-90deg); 
+                    accent-color: #00ff00; 
+                    cursor: pointer; 
+                    margin: 0;
+                ">
+            </div>
+        
+            <!-- Кнопка фонарика снизу (компактная иконка) -->
+            <button id="torch-btn" type="button" title="Фонарик" style="
+                display: none; 
+                width: 38px; 
+                height: 38px; 
+                background: #333; 
+                color: #fff; 
+                border: 1px solid #666; 
+                border-radius: 50%; 
+                font-size: 18px; 
+                cursor: pointer; 
+                align-items: center; 
+                justify-content: center;
+            ">🔦</button>
+                <!-- Кнопка переключения формата EAN-13 / EAN-8 -->
+            <button id="format-btn" type="button" title="Формат штрихкода" style="
+                width: 38px; 
+                height: 38px; 
+                background: #222; 
+                color: #00ff00; 
+                border: 1px solid #00ff00; 
+                border-radius: 50%; 
+                font-family: monospace;
+                font-size: 11px; 
+                font-weight: bold;
+                cursor: pointer; 
+                display: flex; 
+                align-items: center; 
+                justify-content: center;
+            ">E13</button>
+        </div>
+        
+                
+        <div class="scan-overlay-text">
+            <h3>Шаг 1: Наведите камеру на реперный QR-код торгового ряда</h3>
+            <p>Координаты автоматически привяжутся к залу</p>
+        </div>
+    </div>
+
+    <div id="info">
+        <strong>AR Планограмма (v3.3 - HTML5 QR Фикс)</strong><br/>
+        Стеллажи автоматически привязаны к реперному QR-коду.
+    </div>
+
+    <div id="ar-overlay" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 9999;">
+        <button id="close-ar-btn" style="
+            position: absolute; top: 15px; right: 15px; width: 36px; height: 36px;
+            background: rgba(0, 0, 0, 0.7); color: #ffffff;
+            border: 1px solid #555; border-radius: 50%;
+            font-size: 18px; font-family: sans-serif; font-weight: bold;
+            cursor: pointer; pointer-events: auto; display: none;
+            align-items: center; justify-content: center; z-index: 10000;
+        ">×</button>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "../build/three.module.js",
+                "three/addons/": "./jsm/"
+            }
+        }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { ARButton } from 'three/addons/webxr/ARButton.js';
+
+        const logBox = document.getElementById('log-container');
+        function appLog(message, isError = false) {
+            const color = isError ? '#ff0000' : '#00ff00';
+            logBox.innerHTML += `<span style="color: ${color}">${message}</span><br>`;
+            logBox.scrollTop = logBox.scrollHeight;
+            console.log(message);
+        }
+
+        window.onerror = function(message, source, lineno, colno, error) {
+            appLog(`❌ КРИТ_ОШИБКА: ${message} (Линия: ${lineno})`, true);
+            return false;
+        };
+
+        const RACK_COORDINATES_MAP = {
+            "1": { posX: 0.0,  posY: 0.0, posZ: -1.5, rotY: 0 },
+            "2": { posX: 1.2,  posY: 0.0, posZ: -1.5, rotY: 0 },
+            "3": { posX: 2.4,  posY: 0.0, posZ: -1.5, rotY: 0 }
+        };
+
+        const MAX_PHYSICAL_SHELF_WIDTH = 1.1;
+
+        let container;
+        let camera, scene, renderer;
+        let planogramData = null;
+        let globalOriginGroup = null;
+        
+        //for htnl5qrcode scaner
+        //{"Barcode": number } number - колличество раз распознаных
+        let scanedBarcodesMap = new Map(); 
+        
+        let activeScanner = null;
+        
+        // Восстанавливаем формат и зум из памяти браузера (или берем значения по умолчанию)
+        const savedFormatStr = localStorage.getItem('scanner_format') || 'EAN_13';
+        let currentBarcodeFormat = savedFormatStr === 'EAN_8' 
+            ? Html5QrcodeSupportedFormats.EAN_8 
+            : Html5QrcodeSupportedFormats.EAN_13;
+
+        let savedZoomLevel = parseFloat(localStorage.getItem('scanner_zoom')) || 2.0;
+        let savedTorchState = false;
+
+        // Синхронизируем текст на кнопке формата при загрузке
+        const formatBtn = document.getElementById('format-btn');
+        if (formatBtn) {
+            formatBtn.textContent = savedFormatStr === 'EAN_8' ? 'E8' : 'E13';
+        }
+
+    
+        const SHELF_DEPTH_M = 0.4; 
+        const BACK_WALL_THICKNESS_M = 0.02; 
+
+        // Инициализация Three.js
+        init();
+        
+        // Запуск гарантированного сканера через Html5Qrcode
+        //startQRScanner();
+        //startQRScanner_v2();
+        //startQRScanner_v3();
+        startQRScanner_v4();
+
+        //2026_11_30
+        // Инициализация кнопки переключения EAN-13 / EAN-8
+        //const formatBtn = document.getElementById('format-btn');
+        if (formatBtn) {
+            formatBtn.onclick = async () => {
+                const isEan13 = currentBarcodeFormat === Html5QrcodeSupportedFormats.EAN_13;
+                currentBarcodeFormat = isEan13 
+                    ? Html5QrcodeSupportedFormats.EAN_8 
+                    : Html5QrcodeSupportedFormats.EAN_13;
+                
+                formatBtn.textContent = isEan13 ? 'E8' : 'E13';
+                localStorage.setItem('scanner_format', isEan13 ? 'EAN_8' : 'EAN_13');
+
+                appLog(`🔄 Переключаю сканер на ${isEan13 ? 'EAN-8' : 'EAN-13'}...`);
+
+                if (activeScanner) {
+                    try {
+                        await activeScanner.stop();
+                        activeScanner.clear();
+                    } catch (e) {
+                        console.warn(e);
+                    }
+                }
+                startQRScanner_v4();
+            };
+        }
+        
+        // 1. Звуковой сигнал (синтезируем короткий "бип" без внешних аудиофайлов)
+        let audioCtx = null;
+        function playBeep() {
+            try {
+                if (!audioCtx) {
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(1200, audioCtx.currentTime); // Частота 1200 Гц (четкий кассовый пик)
+                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);     // Комфортная громкость
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
+
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.12);
+            } catch (e) {
+                console.warn("Звук недоступен:", e);
+            }
+        }
+
+        // 2. Виброотклик (80 мс)
+        function triggerVibrate() {
+            if (!('vibrate' in navigator)) {
+                appLog("⚠️ Браузер не поддерживает Vibration API", true);
+                return;
+            }
+            // Возвращает true, если вибромотор сработал, и false, если заблокировано
+            const isVibrating = navigator.vibrate(80);
+            if (!isVibrating) {
+                appLog("⚠️ Вибрация заблокирована (коснитесь экрана или проверьте настройки звука)", true);
+            }
+        }
+
+
+        // 3. Проверка заряда батареи перед включением фонарика
+        async function checkBatteryForTorch() {
+            if (!('getBattery' in navigator)) return true; // Если API не поддерживается, не блокируем
+            try {
+                const battery = await navigator.getBattery();
+                const levelPercent = Math.round(battery.level * 100);
+                
+                // MIUI обычно рубит фонарик при заряде <= 15% (если телефон не на зарядке)
+                if (!battery.charging && levelPercent <= 15) {
+                    appLog(`🪫 ВНИМАНИЕ: Заряд батареи ${levelPercent}%! Система блокирует фонарик. Подключите повербанк.`, true);
+                    alert(`🪫 Низкий заряд батареи (${levelPercent}%)!\n\nТелефон заблокировал вспышку для экономии энергии. Подключите зарядное устройство.`);
+                    return false;
+                }
+                return true;
+            } catch (e) {
+                return true;
+            }
+        }
+        
+
+        function setupZoomSlider(track) {
+            const caps = track.getCapabilities ? track.getCapabilities() : {};
+            const panel = document.getElementById('zoom-control-panel');
+            const slider = document.getElementById('zoom-slider');
+            const label = document.getElementById('zoom-value-label');
+            const torchBtn = document.getElementById('torch-btn');
+
+            const applyCameraSettings = async () => {
+                const advanced = [];
+                if (caps.zoom) advanced.push({ zoom: parseFloat(savedZoomLevel) });
+                if (caps.focusMode && caps.focusMode.includes('continuous')) advanced.push({ focusMode: 'continuous' });
+                if (caps.torch) advanced.push({ torch: savedTorchState });
+
+                if (advanced.length === 0) return;
+                try {
+                    await track.applyConstraints({ advanced });
+                } catch (err) {
+                    appLog(`⚠️ Ошибка параметров камеры: ${err.message}`, true);
+                }
+            };
+
+            if (caps.zoom) {
+                const minZoom = caps.zoom.min || 1;
+                const maxZoom = Math.min(caps.zoom.max || 5, 5.0);
+                savedZoomLevel = Math.min(Math.max(savedZoomLevel, minZoom), maxZoom);
+
+                slider.min = minZoom;
+                slider.max = maxZoom;
+                slider.step = caps.zoom.step || 0.1;
+                slider.value = savedZoomLevel;
+                label.textContent = `${savedZoomLevel.toFixed(1)}x`;
+        
+                slider.oninput = (e) => {
+                    savedZoomLevel = parseFloat(e.target.value);
+                    localStorage.setItem('scanner_zoom', savedZoomLevel); // Запоминаем зум
+                    label.textContent = `${savedZoomLevel.toFixed(1)}x`;
+                    applyCameraSettings();
+                };
+        
+            }
+
+            if (caps.torch) {
+                torchBtn.style.display = 'flex';
+                torchBtn.style.background = savedTorchState ? '#00ff00' : '#333';
+                torchBtn.style.borderColor = savedTorchState ? '#00ff00' : '#666';
+
+                torchBtn.onclick = async () => {
+                    // Если пытаемся ВКЛЮЧИТЬ фонарик — сначала проверяем батарею
+                    if (!savedTorchState) {
+                        const isBatteryOk = await checkBatteryForTorch();
+                        if (!isBatteryOk) return;
+                    }
+
+                    savedTorchState = !savedTorchState;
+                    torchBtn.style.background = savedTorchState ? '#00ff00' : '#333';
+                    torchBtn.style.borderColor = savedTorchState ? '#00ff00' : '#666';
+                    await applyCameraSettings();
+                };
+            }
+
+            if (caps.zoom || caps.torch) {
+                panel.style.display = 'flex';
+                applyCameraSettings();
+            }
+        }
+
+        function startQRScanner_v4() {
+            const formatName = currentBarcodeFormat === Html5QrcodeSupportedFormats.EAN_13 ? "EAN-13" : "EAN-8";
+            appLog(`📹 Запуск сканера (${formatName})...`);
+            
+            if (typeof Html5Qrcode === 'undefined') {
+                appLog("❌ Ошибка: Библиотека html5-qrcode не загрузилась!", true);
+                return;
+            }
+
+            activeScanner = new Html5Qrcode("reader", {
+                formatsToSupport: [currentBarcodeFormat],
+                verbose: false
+            });
+
+            // Для короткого EAN-8 делаем рамку прицеливания чуть компактнее по ширине
+            const boxWidth = currentBarcodeFormat === Html5QrcodeSupportedFormats.EAN_8 ? 200 : 280;
+
+            const config = { 
+                fps: 20, 
+                qrbox: { width: boxWidth, height: 100 },
+                aspectRatio: 1.0,
+                videoConstraints: {
+                    facingMode: "environment",
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 }
+                }
+            };
+
+            activeScanner.start(
+                { facingMode: "environment" }, 
+                config,
+                (decodedText, decodedResult) => {
+                    const detectedFormat = decodedResult.result.format.formatName;
+                    if (detectedFormat === "EAN_13" || detectedFormat === "EAN_8") {
+                        const currentCount = scanedBarcodesMap.get(decodedText) || 0;
+                        scanedBarcodesMap.set(decodedText, currentCount + 1);
+                        
+                        // Сигнализируем оператору звуком и вибрацией
+                        playBeep();
+                        //triggerVibrate();
+                    }
+                    appLog(`[${detectedFormat}] ${decodedText} | Раз: ${scanedBarcodesMap.get(decodedText)} | Уник: ${scanedBarcodesMap.size}`);
+                },
+
+                (errorMessage) => {}
+            ).then(() => {
+                appLog(`✔ Сканер готов (${formatName}).`);
+                setTimeout(() => {
+                    const video = document.querySelector("#reader video");
+                    if (video && video.srcObject) {
+                        const tracks = video.srcObject.getVideoTracks();
+                        if (tracks.length > 0) {
+                            setupZoomSlider(tracks[0]);
+                        }
+                    }
+                }, 400);
+            }).catch(err => {
+                appLog("❌ Ошибка старта камеры: " + err, true);
+            });
+        }
+        
+        // Вспомогательная функция: достает активный видеопоток из контейнера #reader
+        function getActiveVideoTrack() {
+            const video = document.querySelector("#reader video");
+            if (!video || !video.srcObject) {
+                appLog("⚠️ Видеопоток еще не запущен!", true);
+                return null;
+            }
+            const tracks = video.srcObject.getVideoTracks();
+            return tracks.length > 0 ? tracks[0] : null;
+        }
+        
+        // ТЕСТ 1: Проверка всех доступных камер на Poco M3 Pro
+        window.testListCameras = async function() {
+            appLog("🔍 Сканирую доступные камеры...");
+            try {
+                const devices = await Html5Qrcode.getCameras();
+                if (!devices || devices.length === 0) {
+                    appLog("❌ Камеры не найдены", true);
+                    return;
+                }
+                devices.forEach((dev, index) => {
+                    appLog(`[${index}] ID: ${dev.id.slice(0, 12)}... | Имя: ${dev.label || 'Без имени'}`);
+                });
+            } catch (err) {
+                appLog(`❌ Ошибка получения камер: ${err.message}`, true);
+            }
+        };
+        
+        // ТЕСТ 2: Проверка поддержки зума и фокусировки текущим сенсором
+        window.testCameraCapabilities = function() {
+            const track = getActiveVideoTrack();
+            if (!track) return;
+        
+            if (typeof track.getCapabilities !== 'function') {
+                appLog("⚠️ Браузер не поддерживает getCapabilities()", true);
+                return;
+            }
+        
+            const caps = track.getCapabilities();
+            appLog(`📷 Камера: ${track.label}`);
+            
+            if (caps.zoom) {
+                appLog(`🔎 Зум доступен: min=${caps.zoom.min}, max=${caps.zoom.max}, step=${caps.zoom.step}`);
+            } else {
+                appLog("⚠️ Аппаратный/цифровой зум недоступен в WebRTC", true);
+            }
+        
+            if (caps.focusMode) {
+                appLog(`🎯 Режимы фокуса: ${caps.focusMode.join(', ')}`);
+            } else {
+                appLog("⚠️ Управление фокусом недоступно", true);
+            }
+        };
+        
+        // ТЕСТ 3: Применение зума и непрерывного автофокуса (замена макро-режиму)
+        window.testApplyMacroZoom = async function(zoomLevel = 2.0) {
+            const track = getActiveVideoTrack();
+            if (!track) return;
+        
+            const caps = track.getCapabilities ? track.getCapabilities() : {};
+            const advancedConstraints = [];
+        
+            if (caps.zoom) {
+                const targetZoom = Math.min(Math.max(zoomLevel, caps.zoom.min), caps.zoom.max);
+                advancedConstraints.push({ zoom: targetZoom });
+            }
+        
+            if (caps.focusMode && caps.focusMode.includes('continuous')) {
+                advancedConstraints.push({ focusMode: 'continuous' });
+            }
+        
+            if (advancedConstraints.length === 0) {
+                appLog("❌ Нет доступных параметров для применения", true);
+                return;
+            }
+        
+            try {
+                await track.applyConstraints({ advanced: advancedConstraints });
+                appLog(`✅ Применено: ${JSON.stringify(advancedConstraints)}`);
+            } catch (err) {
+                appLog(`❌ Ошибка applyConstraints: ${err.message}`, true);
+            }
+        };
+        
+        
+
+        function init() {
+            try {
+                container = document.createElement('div');
+                document.body.appendChild(container);
+
+                scene = new THREE.Scene();
+                scene.background = null;
+
+                globalOriginGroup = new THREE.Group();
+                scene.add(globalOriginGroup);
+
+                camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
+                camera.position.set(0, 1.6, 0);
+
+                const light = new THREE.HemisphereLight(0xffffff, 0xbbbbbb, 3);
+                light.position.set(0.5, 1, 0.25);
+                scene.add(light);
+
+                renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, multipliedAlpha: false });
+                renderer.setPixelRatio(window.devicePixelRatio);
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setAnimationLoop(animate);
+                
+                renderer.xr.enabled = true;
+                container.appendChild(renderer.domElement);
+
+                renderer.xr.addEventListener('sessionstart', () => {
+                    appLog("🚀 WebXR сессия активна! Сетке координат присвоен ноль.");
+                    buildEntireLayout();
+                    const closeBtn = document.getElementById('close-ar-btn');
+                    if (closeBtn) closeBtn.style.display = 'flex';
+                });
+
+                document.body.appendChild(ARButton.createButton(renderer, { 
+                    requiredFeatures: [],
+                    optionalFeatures: ['dom-overlay'],
+                    domOverlay: { root: document.getElementById('ar-overlay') }
+                }));
+
+                setTimeout(() => {
+                    const btn = document.getElementById('ARButton');
+                    if(btn) btn.style.display = 'none';
+                }, 100);
+
+                appLog("Загрузка planogramma_output.json...");
+                fetch('planogramma_output.json', { cache: 'no-store' })
+                    .then(response => response.json())
+                    .then(data => {
+                        planogramData = data;
+                        appLog(`🎉 JSON загружен. Стеллажей: ${Object.keys(data).length}`);
+                    })
+                    .catch(err => appLog(`❌ Ошибка JSON: ${err.message}`, true));
+                    
+                window.addEventListener('resize', onWindowResize);
+            } catch (e) {
+                appLog(`Ошибка в init(): ${e.message}`, true);
+            }
+        }
+        
+        function setupZoomSlider_old_01(track) {
+            const caps = track.getCapabilities ? track.getCapabilities() : {};
+            const panel = document.getElementById('zoom-control-panel');
+            const slider = document.getElementById('zoom-slider');
+            const label = document.getElementById('zoom-value-label');
+            const torchBtn = document.getElementById('torch-btn');
+
+            let currentZoom = 1.0;
+            let isTorchOn = false;
+
+            // Единая функция применения зума, автофокуса и фонарика
+            const applyCameraSettings = async () => {
+                const advanced = [];
+
+                if (caps.zoom) {
+                    advanced.push({ zoom: parseFloat(currentZoom) });
+                }
+                if (caps.focusMode && caps.focusMode.includes('continuous')) {
+                    advanced.push({ focusMode: 'continuous' });
+                }
+                if (caps.torch) {
+                    advanced.push({ torch: isTorchOn });
+                }
+
+                if (advanced.length === 0) return;
+
+                try {
+                    await track.applyConstraints({ advanced });
+                } catch (err) {
+                    appLog(`⚠️ Ошибка параметров камеры: ${err.message}`, true);
+                }
+            };
+
+            // Настройка вертикального слайдера зума
+            if (caps.zoom) {
+                const minZoom = caps.zoom.min || 1;
+                const maxZoom = Math.min(caps.zoom.max || 5, 5.0);
+                currentZoom = Math.min(2.0, maxZoom);
+
+                slider.min = minZoom;
+                slider.max = maxZoom;
+                slider.step = caps.zoom.step || 0.1;
+                slider.value = currentZoom;
+                label.textContent = `${currentZoom.toFixed(1)}x`;
+
+                slider.oninput = (e) => {
+                    currentZoom = parseFloat(e.target.value);
+                    label.textContent = `${currentZoom.toFixed(1)}x`;
+                    applyCameraSettings();
+                };
+            } else {
+                slider.parentElement.style.display = 'none';
+                label.style.display = 'none';
+            }
+
+            // Настройка кнопки фонарика
+            if (caps.torch) {
+                torchBtn.style.display = 'flex';
+                torchBtn.onclick = async () => {
+                    isTorchOn = !isTorchOn;
+                    torchBtn.style.background = isTorchOn ? '#00ff00' : '#333';
+                    torchBtn.style.borderColor = isTorchOn ? '#00ff00' : '#666';
+                    await applyCameraSettings();
+                };
+            }
+
+            // Показываем правую плашку управления, если доступен зум или фонарик
+            if (caps.zoom || caps.torch) {
+                panel.style.display = 'flex';
+                applyCameraSettings();
+                appLog("🎛 Панель зума и фонарика активирована!");
+            }
+        }
+
+        
+        function startQRScanner_v3() {
+            appLog("📹 Запуск стабильного модуля HTML5 QR Scanner...");
+            
+            if (typeof Html5Qrcode === 'undefined') {
+                appLog("❌ Ошибка: Библиотека html5-qrcode не загрузилась!", true);
+                return;
+            }
+        
+            const html5QrcodeScanner = new Html5Qrcode("reader", {
+                formatsToSupport: [
+                    Html5QrcodeSupportedFormats.EAN_13
+                ],
+                verbose: false
+            });
+        
+            const config = { 
+                fps: 10, 
+                qrbox: { width: 280, height: 100 },
+                aspectRatio: 1.0,
+                videoConstraints: {
+                    facingMode: "environment",
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 }
+                }
+            };
+        
+            html5QrcodeScanner.start(
+                { facingMode: "environment" }, 
+                config,
+                (decodedText, decodedResult) => {
+                    let codeFormat = decodedResult.result.format.formatName;
+                    if (codeFormat === "EAN_13") {
+                        const currentCount = scanedBarcodesMap.get(decodedText) || 0;
+                        scanedBarcodesMap.set(decodedText, currentCount + 1);
+                    }
+                    appLog(`Код: ${decodedText} | Раз: ${scanedBarcodesMap.get(decodedText)} | Уник: ${scanedBarcodesMap.size}`);
+                },
+                (errorMessage) => {}
+            ).then(() => {
+                appLog("✔ Камера запущена.");
+                // Даем потоку 400 мс на инициализацию и подключаем ползунок
+                setTimeout(() => {
+                    const video = document.querySelector("#reader video");
+                    if (video && video.srcObject) {
+                        const tracks = video.srcObject.getVideoTracks();
+                        if (tracks.length > 0) {
+                            setupZoomSlider(tracks[0]);
+                        }
+                    }
+                }, 400);
+            }).catch(err => {
+                appLog("❌ Ошибка старта камеры: " + err, true);
+            });
+        }
+                
+        
+        function startQRScanner_v2() {
+            appLog("📹 Запуск стабильного модуля HTML5 QR Scanner...");
+            
+            if (typeof Html5Qrcode === 'undefined') {
+                appLog("❌ Ошибка: Библиотека html5-qrcode не загрузилась!", true);
+                return;
+            }
+        
+            const html5QrcodeScanner = new Html5Qrcode("reader", {
+                formatsToSupport: [
+                    Html5QrcodeSupportedFormats.EAN_13
+                ],
+                verbose: false
+            });
+        
+            const config = { 
+                fps: 10, 
+                qrbox: { width: 280, height: 100 },
+                aspectRatio: 1.0,
+                // Запрашиваем FullHD для высокой четкости штрихов при зуме
+                videoConstraints: {
+                    facingMode: "environment",
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 }
+                }
+            };
+        
+            html5QrcodeScanner.start(
+                { facingMode: "environment" }, 
+                config,
+                (decodedText, decodedResult) => {
+                    let codeFormat = decodedResult.result.format.formatName;
+                    if (codeFormat === "EAN_13") {
+                        const currentCount = scanedBarcodesMap.get(decodedText) || 0;
+                        scanedBarcodesMap.set(decodedText, currentCount + 1);
+                    }
+                    appLog(`Код: ${decodedText} | Раз: ${scanedBarcodesMap.get(decodedText)} | Уник: ${scanedBarcodesMap.size}`);
+                },
+                (errorMessage) => {}
+            ).then(() => {
+                appLog("✔ Камера запущена. Включаю макро-зум...");
+                
+                // Применяем зум 2.2x и непрерывный автофокус после старта потока
+                setTimeout(async () => {
+                    try {
+                        const video = document.querySelector("#reader video");
+                        if (video && video.srcObject) {
+                            const track = video.srcObject.getVideoTracks();
+                            const caps = track.getCapabilities ? track.getCapabilities() : {};
+                            const advanced = [];
+        
+                            if (caps.zoom) {
+                                // Ставим 2.2x (оптимально для мелких EAN-13 без сильного мыла)
+                                const targetZoom = Math.min(2.2, caps.zoom.max);
+                                advanced.push({ zoom: targetZoom });
+                            }
+                            if (caps.focusMode && caps.focusMode.includes('continuous')) {
+                                advanced.push({ focusMode: 'continuous' });
+                            }
+        
+                            if (advanced.length > 0) {
+                                await track.applyConstraints({ advanced });
+                                appLog("🔍 Макро-зум (2.2x) и автофокус активированы!");
+                            }
+                        }
+                    } catch (err) {
+                        appLog(`⚠️ Не удалось применить зум: ${err.message}`, true);
+                    }
+                }, 400);
+                
+            }).catch(err => {
+                appLog("❌ Ошибка старта камеры: " + err, true);
+            });
+        }
+        
+                        
+        function startQRScanner() {
+            appLog("📹 Запуск стабильного модуля HTML5 QR Scanner...");
+            
+            if (typeof Html5Qrcode === 'undefined') {
+                appLog("❌ Ошибка: Библиотека html5-qrcode не загрузилась!", true);
+                return;
+            }
+        
+            //const html5QrcodeScanner = new Html5Qrcode("reader",  /* verbose= */ true);
+            const html5QrcodeScanner = new Html5Qrcode("reader", {
+                //ограничение кодов работает
+                formatsToSupport: [
+                    //Html5QrcodeSupportedFormats.QR_CODE,
+                    //Html5QrcodeSupportedFormats.DATA_MATRIX,
+                    Html5QrcodeSupportedFormats.EAN_13                    
+                ],          
+                verbose: false
+            });
+            const config = { 
+                fps: 4, 
+                qrbox: { width: 280, height:100 },
+                /** //не ограничил список кодов, считывает все форматы
+                formatsToSupport: [
+                    //Html5QrcodeSupportedFormats.QR_CODE,
+                    //Html5QrcodeSupportedFormats.DATA_MATRIX,
+                    Html5QrcodeSupportedFormats.EAN_13                    
+                ],
+                */
+                aspectRatio: 1.0,
+                videoConstraints: {
+                    facingMode: "environment",
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 },
+                    focusMode: "continuous"    // Принудительный непрерывный автофокус
+                }
+            };
+        
+            html5QrcodeScanner.start(
+                { facingMode: "environment" }, 
+                config,
+                (decodedText, decodedResult) => {
+                    let codeFormat = decodedResult.result.format.formatName;
+                    appLog(`Код: ${decodedText}, Формат: ${decodedResult.result.format.formatName}`);
+                    //appLog(`🎯 Код успешно распознан: "${decodedText}"`);
+                    if (codeFormat === "EAN_13") {
+                        // Получаем текущее количество сканирований. Если код встретился впервые, get() вернет undefined, поэтому подставляем 0
+                        const currentCount = scanedBarcodesMap.get(decodedText) || 0;
+                        
+                        // Увеличиваем счетчик на 1 и сохраняем обратно в Map
+                        scanedBarcodesMap.set(decodedText, currentCount + 1);
+                    }
+                    
+                    // Выводим в наэкранный лог количество распознаваний текущего штрихкода и общее число уникальных кодов
+                    appLog(`Распознано раз: ${scanedBarcodesMap.get(decodedText)}`);
+                    appLog(`Всего уникальных кодов: ${scanedBarcodesMap.size}`);
+                    
+                    
+                    /**
+                    html5QrcodeScanner.stop().then(() => {
+                        document.getElementById('qr-scanner-container').style.display = 'none';
+                        appLog("✔ Сканер успешно выключен.");
+                        
+                        // ИСПРАВЛЕНИЕ: Возвращаем системную кнопку Three.js с корректным стилем отображения
+                        const arBtn = document.getElementById('ARButton');
+                        if(arBtn) {
+                            arBtn.style.display = 'inline-block';
+                            arBtn.style.zIndex = '13000'; // Принудительно поднимаем ее на самый верхний слой
+                            appLog("✔ Кнопка 'START AR' активирована внизу экрана!");
+                        } else {
+                            appLog("❌ Ошибка: Кнопка ARButton не найдена в системе!", true);
+                        }
+                    }).catch(err => console.error(err));
+                    */
+                },
+                (errorMessage) => {} // Сюда сыплются логи поиска (пропускаем их, чтобы не засорять экран)
+            ).then(() => {
+                appLog("✔ Камера сканера запущена. Ожидание наведения на QR...");
+            }).catch(err => {
+                appLog("❌ Ошибка старта камеры сканера: " + err, true);
+            });
+        }
+        
+        /**
+        // Новая ультра-надежная функция сканирования
+        function startQRScanner() {
+            appLog("📹 Запуск стабильного модуля HTML5 QR Scanner...");
+            
+            // Проверяем доступность библиотеки
+            if (typeof Html5Qrcode === 'undefined') {
+                appLog("❌ Ошибка: Библиотека html5-qrcode не загрузилась! Проверьте интернет или тег скрипта.", true);
+                return;
+            }
+
+            const html5QrcodeScanner = new Html5Qrcode("reader");
+            
+            const config = { 
+                fps: 15, 
+                qrbox: { width: 250, height: 250 },
+                aspectRatio: 1.0
+            };
+
+            html5QrcodeScanner.start(
+                { facingMode: "environment" }, 
+                config,
+                (decodedText, decodedResult) => {
+                    // Коллбэк успешного сканирования
+                    appLog(`🎯 Код успешно распознан: "${decodedText}"`);
+                    
+                    // Останавливаем камеру сканера
+                    html5QrcodeScanner.stop().then(() => {
+                        document.getElementById('qr-scanner-container').style.display = 'none';
+                        appLog("✔ Сканер успешно выключен.");
+                        
+                        // Показываем кнопку входа в AR
+                        const arBtn = document.getElementById('ARButton');
+                        if(arBtn) arBtn.style.display = 'block';
+                    }).catch(err => {
+                        console.error(err);
+                    });
+                },
+                (errorMessage) => {
+                    // Сюда сыплются логи поиска (пропускаем их, чтобы не засорять экран)
+                }
+            ).then(() => {
+                appLog("✔ Камера сканера запущена. Ожидание наведения на QR...");
+            }).catch(err => {
+                appLog("❌ Ошибка старта камеры сканера: " + err, true);
+            });
+        }
+        */
+        
+        // Автоматическая сборка всей сетки стеллажей на основе таблицы координат
+        function buildEntireLayout() {
+            if (!planogramData) return;
+
+            while(globalOriginGroup.children.length > 0){
+                globalOriginGroup.remove(globalOriginGroup.children[0]);
+            }
+
+            Object.keys(planogramData).forEach(rackKey => {
+                const targetRackData = planogramData[rackKey];
+                const coords = RACK_COORDINATES_MAP[rackKey];
+
+                if (!coords) {
+                    appLog(`⚠️ Предупреждение: Для стеллажа №${rackKey} нет настроек координат!`, true);
+                    return;
+                }
+
+                const transformMatrix = new THREE.Matrix4();
+                const position = new THREE.Vector3(coords.posX, coords.posY, coords.posZ);
+                const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), coords.rotY);
+                const scale = new THREE.Vector3(1, 1, 1);
+                
+                transformMatrix.compose(position, rotation, scale);
+
+                try {
+                    const rackMesh = buildRackFromData(targetRackData, transformMatrix);
+                    globalOriginGroup.add(rackMesh);
+                    appLog(`✅ Стеллаж №${rackKey} автоматически выставлен по координатам.`);
+                } catch (e) {
+                    appLog(`❌ Ошибка сборки стеллажа №${rackKey}: ${e.message}`, true);
+                }
+            });
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function buildRackFromData(rackData, transformMatrix) {
+            const rackGroup = new THREE.Group();
+            rackGroup.applyMatrix4(transformMatrix);
+        
+            const generatedColors = [0x3498db, 0xe74c3c, 0x2ecc71, 0xf1c40f, 0x9b59b6, 0x1abc9c, 0xe67e22, 0x34495e];
+            const SHELF_THICKNESS_M = 0.03; 
+            const GAP_M = 0.002;            
+        
+            const sortedShelfIds = Object.keys(rackData).sort((a, b) => parseInt(a) - parseInt(b));
+            const shelfHeights = {};
+        
+            sortedShelfIds.forEach(shelfId => {
+                let maxItemHeightM = 0;
+                const productsMap = rackData[shelfId];
+                
+                Object.values(productsMap).forEach(product => {
+                    const totalH = product.heightMeters * (product.heighProductCount || 1);
+                    if (totalH > maxItemHeightM) {
+                        maxItemHeightM = totalH;
+                    }
+                });
+                shelfHeights[shelfId] = maxItemHeightM + 0.05; 
+            });
+
+            let currentShelfBaseY = 0;
+            let maxRackWidthM = 0;
+            const reversedShelfIds = [...sortedShelfIds].reverse(); 
+        
+            reversedShelfIds.forEach(shelfId => {
+                const productsMap = rackData[shelfId];
+                const sortedPositions = Object.keys(productsMap).sort((a, b) => parseInt(a) - parseInt(b));
+        
+                let currentX = 0;
+        
+                sortedPositions.forEach(posId => {
+                    const product = productsMap[posId];
+        
+                    const w = product.widthMeters;
+                    const h = product.heightMeters;
+                    const d = product.depthMeters;
+        
+                    const wCount = product.widthProductCount || 1;
+                    const hCount = product.heighProductCount || 1;
+                    const dCount = product.depthProductCount || 1;
+        
+                    const totalW = w * wCount;
+        
+                    // Если товар не влезает на физическую полку — флаг оверфлоу
+                    let isOverflow = (currentX + totalW) > MAX_PHYSICAL_SHELF_WIDTH;
+        
+                    const colorIndex = Math.abs(product.name.split("").reduce((a, b) => { 
+                        a = ((a << 5) - a) + b.charCodeAt(0); return a & a; 
+                    }, 0)) % generatedColors.length;
+        
+                    let boxMat;
+                    if (isOverflow) {
+                        boxMat = new THREE.MeshPhongMaterial({
+                            color: 0xff0000, 
+                            transparent: true,
+                            opacity: 0.5
+                        });
+                    } else {
+                        boxMat = new THREE.MeshPhongMaterial({
+                            color: generatedColors[colorIndex],
+                            transparent: true,
+                            opacity: 0.85,
+                            shininess: 30
+                        });
+                    }
+        
+                    const singleBoxGeo = new THREE.BoxGeometry(w - GAP_M, h - GAP_M, d - GAP_M);
+        
+                    const productGroup = new THREE.Group();
+                    productGroup.name = "product_group";
+                    productGroup.userData = { 
+                        code: product.code, 
+                        name: product.name, 
+                        shelfId: shelfId, 
+                        positionId: posId 
+                    };
+        
+                    for (let nw = 0; nw < wCount; nw++) {
+                        for (let nh = 0; nh < hCount; nh++) {
+                            for (let nd = 0; nd < dCount; nd++) {
+                                const itemMesh = new THREE.Mesh(singleBoxGeo, boxMat);
+                                
+                                const posX = currentX + (nw * w) + (w / 2);
+                                const posY = currentShelfBaseY + SHELF_THICKNESS_M + (nh * h) + (h / 2);
+                                
+                                // Не поместившиеся коробки выдвигаем вперед по Z
+                                let posZ = -(nd * d) - (d / 2);
+                                if (isOverflow) {
+                                    posZ += 0.08; 
+                                }
+                                
+                                itemMesh.position.set(posX, posY, posZ);
+                                itemMesh.userData = productGroup.userData;
+                                productGroup.add(itemMesh);
+                            }
+                        }
+                    }
+        
+                    rackGroup.add(productGroup);
+                    currentX += totalW + 0.005; 
+                });
+        
+                const actualWidth = Math.min(currentX, MAX_PHYSICAL_SHELF_WIDTH);
+                if (actualWidth > maxRackWidthM) maxRackWidthM = actualWidth;
+        
+                const shelfPlaneGeo = new THREE.BoxGeometry(maxRackWidthM, SHELF_THICKNESS_M, SHELF_DEPTH_M);
+                const shelfPlaneMat = new THREE.MeshPhongMaterial({ color: 0xffffff, shininess: 50 });
+                const shelfPlane = new THREE.Mesh(shelfPlaneGeo, shelfPlaneMat);
+                
+                shelfPlane.position.set(maxRackWidthM / 2, currentShelfBaseY + (SHELF_THICKNESS_M / 2), -SHELF_DEPTH_M / 2);
+                rackGroup.add(shelfPlane);
+        
+                currentShelfBaseY += shelfHeights[shelfId] + SHELF_THICKNESS_M;
+            });
+        
+            const backWallGeo = new THREE.BoxGeometry(maxRackWidthM, currentShelfBaseY, BACK_WALL_THICKNESS_M);
+            const backWallMat = new THREE.MeshPhongMaterial({ color: 0x222222 });
+            const backWall = new THREE.Mesh(backWallGeo, backWallMat);
+            backWall.position.set(maxRackWidthM / 2, currentShelfBaseY / 2, -(SHELF_DEPTH_M + BACK_WALL_THICKNESS_M / 2));
+            rackGroup.add(backWall);
+        
+            return rackGroup;
+        }
+
+        function highlightProductByCode(targetCode) {
+            scene.traverse((object) => {
+                if (object.name === "product_group" && object.userData.code === targetCode) {
+                    object.children.forEach(mesh => {
+                        mesh.material.emissive.setHex(0x333333); 
+                    });
+                }
+            });
+        }
+                        
+        function animate(timestamp, frame) {
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
